@@ -20,18 +20,27 @@ public class AuthService(AppDbContext dbContext, IConfiguration configuration, I
             return null;
         }
 
+        var participantId = await ResolveParticipantIdAsync(user.Role, user.FullName);
+        if (user.ParticipantId != participantId)
+        {
+            user.ParticipantId = participantId;
+            await dbContext.SaveChangesAsync();
+        }
+
         return new AuthResponseDto { Token = CreateToken(user), User = MapUser(user) };
     }
 
     public async Task<AuthResponseDto> RegisterAsync(RegisterRequestDto request)
     {
+        var participantId = await ResolveParticipantIdAsync(request.Role, request.FullName);
+
         var user = new AppUser
         {
             FullName = request.FullName.Trim(),
             Email = request.Email.Trim().ToLowerInvariant(),
             PasswordHash = passwordHasher.Hash(request.Password),
             Role = request.Role,
-            ParticipantId = request.ParticipantId,
+            ParticipantId = participantId,
             IsActive = true,
             MustChangePassword = true,
             CreatedAt = DateTime.UtcNow
@@ -51,11 +60,46 @@ public class AuthService(AppDbContext dbContext, IConfiguration configuration, I
             FullName = user.FullName,
             Email = user.Email,
             Role = user.Role,
-            ParticipantId = user.ParticipantId,
             IsActive = user.IsActive,
             MustChangePassword = user.MustChangePassword,
             CreatedAt = user.CreatedAt
         };
+    }
+
+    private async Task<int?> ResolveParticipantIdAsync(UserRole role, string fullName)
+    {
+        var trimmedName = fullName.Trim();
+        var participantRole = role switch
+        {
+            UserRole.Defender => ParticipantRole.Defender,
+            UserRole.Judge => ParticipantRole.Judge,
+            UserRole.Prosecutor => ParticipantRole.Prosecutor,
+            _ => (ParticipantRole?)null
+        };
+
+        if (participantRole is null)
+        {
+            return null;
+        }
+
+        var participant = await dbContext.Participants
+            .Where(x => x.Role == participantRole.Value && x.FullName == trimmedName)
+            .OrderBy(x => x.Id)
+            .FirstOrDefaultAsync();
+
+        if (participant is null)
+        {
+            participant = new Participant
+            {
+                FullName = trimmedName,
+                Role = participantRole.Value
+            };
+
+            dbContext.Participants.Add(participant);
+            await dbContext.SaveChangesAsync();
+        }
+
+        return participant?.Id;
     }
 
     private string CreateToken(AppUser user)

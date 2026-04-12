@@ -148,3 +148,4 @@ C:\Users\gorko\source\repos\SchedLex_Test\SchedLex_Test\bin\Debug\net8.0\Microso
 C:\Users\gorko\source\repos\SchedLex_Test\SchedLex_Test\bin\Debug\net8.0\Microsoft.IdentityModel.Protocols.OpenIdConnect.dll
 C:\Users\gorko\source\repos\SchedLex_Test\SchedLex_Test\bin\Debug\net8.0\Microsoft.IdentityModel.Tokens.dll
 C:\Users\gorko\source\repos\SchedLex_Test\SchedLex_Test\bin\Debug\net8.0\System.IdentityModel.Tokens.Jwt.dll
+C:\Users\gorko\source\repos\SchedLex_Test\SchedLex_Test\obj\Debug\net8.0\SchedLex_Test.sourcelink.json

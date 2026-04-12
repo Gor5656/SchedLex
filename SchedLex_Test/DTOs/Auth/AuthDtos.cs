@@ -30,8 +30,6 @@ public class RegisterRequestDto
 
     [Required]
     public UserRole Role { get; set; } = UserRole.Assistant;
-
-    public int? ParticipantId { get; set; }
 }
 
 public class AuthResponseDto
@@ -46,7 +44,6 @@ public class UserDto
     public string FullName { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public UserRole Role { get; set; }
-    public int? ParticipantId { get; set; }
     public bool IsActive { get; set; }
     public bool MustChangePassword { get; set; }
     public DateTime CreatedAt { get; set; }
@@ -71,8 +68,6 @@ public class AdminUserUpdateDto
 
     [Required]
     public UserRole Role { get; set; }
-
-    public int? ParticipantId { get; set; }
     public bool IsActive { get; set; } = true;
     public bool MustChangePassword { get; set; }
 }

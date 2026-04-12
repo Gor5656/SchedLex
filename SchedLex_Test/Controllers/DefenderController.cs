@@ -44,22 +44,21 @@ public class DefenderController(AppDbContext dbContext, IUserContext userContext
     [HttpGet("availability")]
     public async Task<ActionResult<IEnumerable<AvailabilityBlockDto>>> GetAvailability()
     {
-        var participantId = GetParticipantId();
-        if (participantId is null)
+        var currentUser = await GetCurrentUserAsync();
+        if (currentUser is null)
         {
             return Forbid();
         }
 
         var blocks = await dbContext.AvailabilityBlocks
-            .Include(x => x.Participant)
-            .Where(x => x.ParticipantId == participantId.Value)
+            .Where(x => x.UserId == currentUser.Id)
             .OrderBy(x => x.StartTime)
             .Select(x => new AvailabilityBlockDto
             {
                 Id = x.Id,
-                ParticipantId = x.ParticipantId,
-                ParticipantName = x.Participant!.FullName,
-                ParticipantRole = x.Participant.Role.ToString(),
+                UserId = currentUser.Id,
+                UserName = currentUser.FullName,
+                UserRole = currentUser.Role.ToString(),
                 StartTime = x.StartTime,
                 EndTime = x.EndTime,
                 Reason = x.Reason
@@ -72,21 +71,16 @@ public class DefenderController(AppDbContext dbContext, IUserContext userContext
     [HttpPost("availability")]
     public async Task<ActionResult<AvailabilityBlockDto>> CreateAvailability(DefenderAvailabilityCreateUpdateDto dto)
     {
-        var participantId = GetParticipantId();
-        if (participantId is null)
-        {
-            return Forbid();
-        }
-
-        var participant = await dbContext.Participants.FindAsync(participantId.Value);
-        if (participant is null || participant.Role != ParticipantRole.Defender)
+        var currentUser = await GetCurrentUserAsync();
+        if (currentUser?.ParticipantId is null)
         {
             return Forbid();
         }
 
         var block = new AvailabilityBlock
         {
-            ParticipantId = participantId.Value,
+            UserId = currentUser.Id,
+            ParticipantId = currentUser.ParticipantId.Value,
             StartTime = dto.StartTime,
             EndTime = dto.EndTime,
             Reason = dto.Reason.Trim()
@@ -95,26 +89,29 @@ public class DefenderController(AppDbContext dbContext, IUserContext userContext
         dbContext.AvailabilityBlocks.Add(block);
         await dbContext.SaveChangesAsync();
 
-        block.Participant = participant;
-        return Ok(MapAvailability(block));
+        return Ok(MapAvailability(block, currentUser));
     }
 
     [HttpPut("availability/{id:int}")]
     public async Task<ActionResult<AvailabilityBlockDto>> UpdateAvailability(int id, DefenderAvailabilityCreateUpdateDto dto)
     {
-        var participantId = GetParticipantId();
-        if (participantId is null)
+        var currentUser = await GetCurrentUserAsync();
+        if (currentUser is null)
         {
             return Forbid();
         }
 
         var block = await dbContext.AvailabilityBlocks
-            .Include(x => x.Participant)
-            .FirstOrDefaultAsync(x => x.Id == id && x.ParticipantId == participantId.Value);
+            .FirstOrDefaultAsync(x => x.Id == id);
 
         if (block is null)
         {
             return NotFound();
+        }
+
+        if (block.UserId != currentUser.Id)
+        {
+            return Forbid();
         }
 
         block.StartTime = dto.StartTime;
@@ -122,24 +119,29 @@ public class DefenderController(AppDbContext dbContext, IUserContext userContext
         block.Reason = dto.Reason.Trim();
         await dbContext.SaveChangesAsync();
 
-        return Ok(MapAvailability(block));
+        return Ok(MapAvailability(block, currentUser));
     }
 
     [HttpDelete("availability/{id:int}")]
     public async Task<IActionResult> DeleteAvailability(int id)
     {
-        var participantId = GetParticipantId();
-        if (participantId is null)
+        var currentUser = await GetCurrentUserAsync();
+        if (currentUser is null)
         {
             return Forbid();
         }
 
         var block = await dbContext.AvailabilityBlocks
-            .FirstOrDefaultAsync(x => x.Id == id && x.ParticipantId == participantId.Value);
+            .FirstOrDefaultAsync(x => x.Id == id);
 
         if (block is null)
         {
             return NotFound();
+        }
+
+        if (block.UserId != currentUser.Id)
+        {
+            return Forbid();
         }
 
         dbContext.AvailabilityBlocks.Remove(block);
@@ -149,14 +151,21 @@ public class DefenderController(AppDbContext dbContext, IUserContext userContext
 
     private int? GetParticipantId() => userContext.ParticipantId;
 
-    private static AvailabilityBlockDto MapAvailability(AvailabilityBlock block)
+    private async Task<AppUser?> GetCurrentUserAsync()
+    {
+        return userContext.UserId is null
+            ? null
+            : await dbContext.Users.FirstOrDefaultAsync(x => x.Id == userContext.UserId.Value && x.IsActive);
+    }
+
+    private static AvailabilityBlockDto MapAvailability(AvailabilityBlock block, AppUser user)
     {
         return new AvailabilityBlockDto
         {
             Id = block.Id,
-            ParticipantId = block.ParticipantId,
-            ParticipantName = block.Participant?.FullName ?? string.Empty,
-            ParticipantRole = block.Participant?.Role.ToString() ?? string.Empty,
+            UserId = user.Id,
+            UserName = user.FullName,
+            UserRole = user.Role.ToString(),
             StartTime = block.StartTime,
             EndTime = block.EndTime,
             Reason = block.Reason

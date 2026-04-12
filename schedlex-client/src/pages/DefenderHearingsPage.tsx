@@ -1,6 +1,7 @@
 import { SectionHeader } from '../components/SectionHeader';
 import { StatusBadge } from '../components/StatusBadge';
 import type { Hearing } from '../types';
+import { formatDateTimeRange24 } from '../utils/dateTime';
 
 interface DefenderHearingsPageProps {
   hearings: Hearing[];
@@ -29,7 +30,7 @@ export function DefenderHearingsPage({ hearings }: DefenderHearingsPageProps) {
                   <strong>{hearing.caseNumber}</strong>
                   <div>{hearing.caseTitle}</div>
                 </td>
-                <td className="nowrap-cell">{formatRange(hearing.startTime, hearing.endTime)}</td>
+                <td className="nowrap-cell">{formatDateTimeRange24(hearing.startTime, hearing.endTime)}</td>
                 <td>{hearing.courtroomName}</td>
                 <td><StatusBadge status={hearing.status} /></td>
               </tr>
@@ -44,8 +45,4 @@ export function DefenderHearingsPage({ hearings }: DefenderHearingsPageProps) {
       </section>
     </div>
   );
-}
-
-function formatRange(start: string, end: string) {
-  return `${new Date(start).toLocaleDateString()} ${new Date(start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} to ${new Date(end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 }

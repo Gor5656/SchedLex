@@ -9,11 +9,10 @@ namespace SchedLex_Test.Controllers;
 
 [ApiController]
 [Route("api/courtroom-availability")]
-[Authorize(Roles = "Admin,Assistant")]
+[Authorize(Roles = "Admin,Judge,Assistant,Prosecutor")]
 public class CourtroomAvailabilityController(AppDbContext dbContext) : ControllerBase
 {
     [HttpGet]
-    [Authorize(Roles = "Admin,Judge,Assistant")]
     public async Task<ActionResult<IEnumerable<CourtroomAvailabilityDto>>> GetAll()
     {
         var blocks = await dbContext.CourtroomAvailabilities

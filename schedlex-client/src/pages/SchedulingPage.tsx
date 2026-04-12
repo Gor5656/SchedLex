@@ -2,23 +2,27 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { MessageBanner } from '../components/MessageBanner';
 import { SectionHeader } from '../components/SectionHeader';
 import { StatusBadge } from '../components/StatusBadge';
-import type { AppUser, AvailableSlot, CourtCase, Hearing, SchedulingResult } from '../types';
+import type { AppUser, AvailableSlot, CourtCase, FindSlotsResponse, Hearing, SchedulingResult } from '../types';
+import { formatDateTime24, formatDateTimeRange24, formatTime24 } from '../utils/dateTime';
 
 interface SchedulingPageProps {
   cases: CourtCase[];
   hearings: Hearing[];
   user: AppUser;
-  onFindSlots: (payload: { caseId: number; fromDate: string; toDate: string }) => Promise<AvailableSlot[]>;
+  onFindSlots: (payload: { caseId: number; fromDate: string; toDate: string }) => Promise<FindSlotsResponse>;
   onSchedule: (payload: { caseId: number; courtroomId: number; startTime: string; overrideConflicts?: boolean }) => Promise<SchedulingResult>;
+  onConfirm: (id: number) => Promise<void>;
 }
 
-export function SchedulingPage({ cases, hearings, user, onFindSlots, onSchedule }: SchedulingPageProps) {
+export function SchedulingPage({ cases, hearings, user, onFindSlots, onSchedule, onConfirm }: SchedulingPageProps) {
   const [selectedCaseId, setSelectedCaseId] = useState<number>(cases[0]?.id ?? 0);
   const [fromDate, setFromDate] = useState('2026-04-06');
   const [toDate, setToDate] = useState('2026-04-10');
   const [slots, setSlots] = useState<AvailableSlot[]>([]);
+  const [suggestedSlots, setSuggestedSlots] = useState<AvailableSlot[]>([]);
   const [selectedSlotKey, setSelectedSlotKey] = useState<string>('');
-  const [message, setMessage] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
+  const [searchMessage, setSearchMessage] = useState('');
   const [error, setError] = useState('');
   const [isFinding, setIsFinding] = useState(false);
   const [isScheduling, setIsScheduling] = useState(false);
@@ -28,19 +32,21 @@ export function SchedulingPage({ cases, hearings, user, onFindSlots, onSchedule 
 
   const handleFindSlots = async (event: FormEvent) => {
     event.preventDefault();
-    setMessage('');
+    setSuccessMessage('');
+    setSearchMessage('');
     setError('');
+    setSuggestedSlots([]);
     setSelectedSlotKey('');
     setIsFinding(true);
 
     try {
       const result = await onFindSlots({ caseId: selectedCaseId, fromDate, toDate });
-      setSlots(result);
-      if (result.length === 0) {
-        setError('No common availability was found in the selected date range.');
-      }
+      setSlots(result.slots);
+      setSuggestedSlots(result.suggestedSlots ?? []);
+      setSearchMessage(result.message ?? '');
     } catch (err) {
       setSlots([]);
+      setSuggestedSlots([]);
       setError(getErrorMessage(err));
     } finally {
       setIsFinding(false);
@@ -48,13 +54,14 @@ export function SchedulingPage({ cases, hearings, user, onFindSlots, onSchedule 
   };
 
   const handleSchedule = async () => {
-    const slot = slots.find((item) => `${item.courtroomId}-${item.startTime}` === selectedSlotKey);
+    const allSlots = [...slots, ...suggestedSlots];
+    const slot = allSlots.find((item) => `${item.courtroomId}-${item.startTime}` === selectedSlotKey);
     if (!slot) {
       setError('Select a suggested slot before scheduling.');
       return;
     }
 
-    setMessage('');
+    setSuccessMessage('');
     setError('');
     setIsScheduling(true);
 
@@ -66,8 +73,10 @@ export function SchedulingPage({ cases, hearings, user, onFindSlots, onSchedule 
         overrideConflicts: user.role === 'Admin' && overrideConflicts
       });
 
-      setMessage(result.message);
+      setSuccessMessage(result.message);
+      setSearchMessage('');
       setSlots([]);
+      setSuggestedSlots([]);
       setSelectedSlotKey('');
     } catch (err) {
       setError(`Conflict warning: ${getErrorMessage(err)}`);
@@ -80,8 +89,9 @@ export function SchedulingPage({ cases, hearings, user, onFindSlots, onSchedule 
     <div className="page-stack">
       <SectionHeader title="Scheduling" subtitle="Find the earliest valid court hearing slots and confirm one with conflict revalidation." />
 
-      {message ? <MessageBanner variant="success" message={message} /> : null}
+      {successMessage ? <MessageBanner variant="success" message={successMessage} /> : null}
       {error ? <MessageBanner variant="error" message={error} /> : null}
+      {!error && searchMessage ? <MessageBanner variant="info" message={searchMessage} /> : null}
 
       <section className="content-grid two-column">
         <form className="panel form-panel" onSubmit={handleFindSlots}>
@@ -123,7 +133,7 @@ export function SchedulingPage({ cases, hearings, user, onFindSlots, onSchedule 
 
         <div className="panel">
           <h3>Suggested Slots</h3>
-          {slots.length === 0 ? <p className="empty-state">Run a search to see recommended hearing slots.</p> : null}
+          {slots.length === 0 && suggestedSlots.length === 0 ? <p className="empty-state">Run a search to see recommended hearing slots.</p> : null}
           <div className="slot-list">
             {slots.map((slot) => {
               const key = `${slot.courtroomId}-${slot.startTime}`;
@@ -134,16 +144,37 @@ export function SchedulingPage({ cases, hearings, user, onFindSlots, onSchedule 
                   className={selectedSlotKey === key ? 'slot-card selected' : 'slot-card'}
                   onClick={() => setSelectedSlotKey(key)}
                 >
-                  <strong>{new Date(slot.startTime).toLocaleString()}</strong>
+                  <strong>{formatDateTime24(slot.startTime)}</strong>
                   <span>{slot.courtroomName}</span>
                   <small>
-                    Ends at{' '}
-                    {new Date(slot.endTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    Ends at {formatTime24(slot.endTime)}
                   </small>
                 </button>
               );
             })}
           </div>
+          {suggestedSlots.length > 0 ? (
+            <>
+              <h4>Nearest Available Slots</h4>
+              <div className="slot-list">
+                {suggestedSlots.map((slot) => {
+                  const key = `${slot.courtroomId}-${slot.startTime}`;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className={selectedSlotKey === key ? 'slot-card selected' : 'slot-card'}
+                      onClick={() => setSelectedSlotKey(key)}
+                    >
+                      <strong>{formatDateTime24(slot.startTime)}</strong>
+                      <span>{slot.courtroomName}</span>
+                      <small>Ends at {formatTime24(slot.endTime)}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          ) : null}
           {user.role === 'Admin' ? (
             <label className="inline-check">
               <input
@@ -174,6 +205,7 @@ export function SchedulingPage({ cases, hearings, user, onFindSlots, onSchedule 
               <th>When</th>
               <th>Courtroom</th>
               <th>Status</th>
+              <th />
             </tr>
           </thead>
           <tbody>
@@ -183,10 +215,17 @@ export function SchedulingPage({ cases, hearings, user, onFindSlots, onSchedule 
                   <strong>{hearing.caseNumber}</strong>
                   <div>{hearing.caseTitle}</div>
                 </td>
-                <td>{formatDateTimeRange(hearing.startTime, hearing.endTime)}</td>
+                <td>{formatDateTimeRange24(hearing.startTime, hearing.endTime)}</td>
                 <td>{hearing.courtroomName}</td>
                 <td>
                   <StatusBadge status={hearing.status} />
+                </td>
+                <td className="row-actions">
+                  {hearing.canConfirm ? (
+                    <button className="ghost-button" type="button" onClick={() => void onConfirm(hearing.id)}>
+                      Confirm
+                    </button>
+                  ) : null}
                 </td>
               </tr>
             ))}
@@ -195,13 +234,6 @@ export function SchedulingPage({ cases, hearings, user, onFindSlots, onSchedule 
       </section>
     </div>
   );
-}
-
-function formatDateTimeRange(start: string, end: string) {
-  return `${new Date(start).toLocaleString()} - ${new Date(end).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit'
-  })}`;
 }
 
 function getErrorMessage(error: unknown) {

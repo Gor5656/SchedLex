@@ -30,5 +30,6 @@ public enum UserRole
     Admin = 1,
     Judge = 2,
     Assistant = 3,
-    Defender = 4
+    Defender = 4,
+    Prosecutor = 5
 }

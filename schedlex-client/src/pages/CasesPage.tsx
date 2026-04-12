@@ -1,20 +1,20 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { MessageBanner } from '../components/MessageBanner';
 import { SectionHeader } from '../components/SectionHeader';
-import type { CasePriority, CourtCase, Participant } from '../types';
+import type { AssignableUser, CasePriority, CourtCase } from '../types';
 
 interface CasesPageProps {
   cases: CourtCase[];
-  participants: Participant[];
+  users: AssignableUser[];
   onCreate: (payload: Omit<CourtCase, 'id' | 'judgeName' | 'prosecutorName' | 'defenderNames' | 'defenderNamesDisplay'>) => Promise<void>;
   onUpdate: (id: number, payload: Omit<CourtCase, 'id' | 'judgeName' | 'prosecutorName' | 'defenderNames' | 'defenderNamesDisplay'>) => Promise<void>;
   onDelete: (id: number) => Promise<void>;
 }
 
-export function CasesPage({ cases, participants, onCreate, onUpdate, onDelete }: CasesPageProps) {
-  const judges = useMemo(() => participants.filter((item) => item.role === 'Judge'), [participants]);
-  const prosecutors = useMemo(() => participants.filter((item) => item.role === 'Prosecutor'), [participants]);
-  const defenders = useMemo(() => participants.filter((item) => item.role === 'Defender'), [participants]);
+export function CasesPage({ cases, users, onCreate, onUpdate, onDelete }: CasesPageProps) {
+  const judges = useMemo(() => users.filter((item) => item.role === 'Judge'), [users]);
+  const prosecutors = useMemo(() => users.filter((item) => item.role === 'Prosecutor'), [users]);
+  const defenders = useMemo(() => users.filter((item) => item.role === 'Defender'), [users]);
 
   const [form, setForm] = useState({
     caseNumber: '',
@@ -136,9 +136,9 @@ export function CasesPage({ cases, participants, onCreate, onUpdate, onDelete }:
                 setForm((current) => ({ ...current, prosecutorId: Number(event.target.value) }))
               }
             >
-              {prosecutors.map((participant) => (
-                <option key={participant.id} value={participant.id}>
-                  {participant.fullName}
+              {prosecutors.map((prosecutor) => (
+                <option key={prosecutor.id} value={prosecutor.id}>
+                  {prosecutor.fullName}
                 </option>
               ))}
             </select>
@@ -155,9 +155,9 @@ export function CasesPage({ cases, participants, onCreate, onUpdate, onDelete }:
                 }))
               }
             >
-              {defenders.map((participant) => (
-                <option key={participant.id} value={participant.id}>
-                  {participant.fullName}
+              {defenders.map((defender) => (
+                <option key={defender.id} value={defender.id}>
+                  {defender.fullName}
                 </option>
               ))}
             </select>

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SchedLex_Test.Data;
+using SchedLex_Test.DTOs.Admin;
 using SchedLex_Test.Models;
 using SchedLex_Test.Services;
 
@@ -10,7 +11,11 @@ namespace SchedLex_Test.Controllers;
 [ApiController]
 [Route("api/admin")]
 [Authorize(Roles = "Admin")]
-public class AdminController(AppDbContext dbContext, ISchedulingService schedulingService, IUserContext userContext) : ControllerBase
+public class AdminController(
+    AppDbContext dbContext,
+    ISchedulingService schedulingService,
+    IUserContext userContext,
+    IDemoDataResetService demoDataResetService) : ControllerBase
 {
     [HttpGet("hearings")]
     public async Task<IActionResult> GetHearings([FromQuery] HearingStatus? status, [FromQuery] DateTime? fromDate, [FromQuery] DateTime? toDate, [FromQuery] int? userId)
@@ -49,17 +54,7 @@ public class AdminController(AppDbContext dbContext, ISchedulingService scheduli
     [HttpPost("hearings/{id:int}/approve")]
     public async Task<IActionResult> Approve(int id)
     {
-        var hearing = await dbContext.Hearings.FindAsync(id);
-        if (hearing is null)
-        {
-            return NotFound();
-        }
-
-        hearing.Status = HearingStatus.Approved;
-        hearing.ReviewedByUserId = userContext.UserId;
-        hearing.ReviewedAt = DateTime.UtcNow;
-        await dbContext.SaveChangesAsync();
-        return Ok(new { message = "Hearing approved." });
+        return Forbid();
     }
 
     [HttpPost("hearings/{id:int}/cancel")]
@@ -76,5 +71,19 @@ public class AdminController(AppDbContext dbContext, ISchedulingService scheduli
         hearing.ReviewedAt = DateTime.UtcNow;
         await dbContext.SaveChangesAsync();
         return Ok(new { message = "Hearing cancelled." });
+    }
+
+    [HttpPost("reset-demo-data")]
+    public async Task<ActionResult<DemoDataResetResultDto>> ResetDemoData()
+    {
+        var result = await demoDataResetService.ResetAsync(userContext.UserId);
+        return Ok(result);
+    }
+
+    [HttpPost("reset-and-seed")]
+    public async Task<ActionResult<DemoDataResetResultDto>> ResetAndSeed()
+    {
+        var result = await demoDataResetService.ResetAndSeedAsync(userContext.UserId);
+        return Ok(result);
     }
 }

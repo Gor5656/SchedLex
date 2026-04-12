@@ -50,8 +50,21 @@ public class DatabaseSchemaInitializer(AppDbContext dbContext) : IDatabaseSchema
         await AddColumnIfMissingAsync("Hearings", "ReviewNotes", "TEXT NOT NULL DEFAULT ''");
         await AddColumnIfMissingAsync("Hearings", "CreatedAt", "TEXT NOT NULL DEFAULT '2026-04-07T00:00:00Z'");
         await AddColumnIfMissingAsync("Hearings", "ReviewedAt", "TEXT NULL");
+        await AddColumnIfMissingAsync("AvailabilityBlocks", "UserId", "INTEGER NULL");
         await AddColumnIfMissingAsync("Users", "ParticipantId", "INTEGER NULL");
         await AddColumnIfMissingAsync("Users", "MustChangePassword", "INTEGER NOT NULL DEFAULT 0");
+
+        await dbContext.Database.ExecuteSqlRawAsync("""
+            UPDATE "AvailabilityBlocks"
+            SET "UserId" = (
+                SELECT "Users"."Id"
+                FROM "Users"
+                WHERE "Users"."ParticipantId" = "AvailabilityBlocks"."ParticipantId"
+                ORDER BY "Users"."Id"
+                LIMIT 1
+            )
+            WHERE "UserId" IS NULL;
+            """);
 
         await dbContext.Database.ExecuteSqlRawAsync("""
             CREATE TABLE IF NOT EXISTS "CaseDefenders" (

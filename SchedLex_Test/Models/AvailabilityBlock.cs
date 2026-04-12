@@ -6,6 +6,9 @@ public class AvailabilityBlock
 {
     public int Id { get; set; }
 
+    public int UserId { get; set; }
+    public AppUser? User { get; set; }
+
     public int ParticipantId { get; set; }
     public Participant? Participant { get; set; }
 

@@ -3,14 +3,17 @@ import { Layout, type PageKey } from './components/Layout';
 import { MessageBanner } from './components/MessageBanner';
 import { schedlexApi } from './api/schedlexApi';
 import { setAuthToken } from './api/client';
+import { toApiLocalDateTime } from './utils/dateTime';
 import type {
   AvailabilityBlock,
+  AssignableUser,
   AvailableSlot,
   AppUser,
   CourtCase,
   Courtroom,
   DashboardData,
   DefenderData,
+  FindSlotsResponse,
   Hearing,
   Participant,
   SchedulingResult
@@ -30,6 +33,7 @@ import { AccountSettingsPage } from './pages/AccountSettingsPage';
 
 const emptyData: DashboardData = {
   participants: [],
+  assignableUsers: [],
   courtCases: [],
   courtrooms: [],
   availabilityBlocks: [],
@@ -82,8 +86,9 @@ export default function App() {
         return;
       }
 
-      const [participants, courtCases, courtrooms, availabilityBlocks, courtroomAvailability, hearings] = await Promise.all([
+      const [participants, assignableUsers, courtCases, courtrooms, availabilityBlocks, courtroomAvailability, hearings] = await Promise.all([
         schedlexApi.getParticipants(),
+        schedlexApi.getAssignableUsers(),
         schedlexApi.getCases(),
         schedlexApi.getCourtrooms(),
         schedlexApi.getAvailability(),
@@ -93,6 +98,7 @@ export default function App() {
 
       setData({
         participants,
+        assignableUsers,
         courtCases,
         courtrooms,
         availabilityBlocks,
@@ -116,7 +122,7 @@ export default function App() {
     await loadAll();
   };
 
-  const handleFindSlots = async (payload: { caseId: number; fromDate: string; toDate: string }): Promise<AvailableSlot[]> =>
+  const handleFindSlots = async (payload: { caseId: number; fromDate: string; toDate: string }): Promise<FindSlotsResponse> =>
     schedlexApi.findSlots(payload);
 
   const handleSchedule = async (payload: { caseId: number; courtroomId: number; startTime: string; overrideConflicts?: boolean }): Promise<SchedulingResult> => {
@@ -193,9 +199,7 @@ export default function App() {
         return currentUser.role === 'Admin' ? (
           <AdminPage
             hearings={data.hearings}
-            participants={data.participants}
             currentUserId={currentUser.id}
-            onApprove={(id) => wrapRefresh(schedlexApi.approveHearing(id))}
             onCancel={(id) => wrapRefresh(schedlexApi.cancelHearing(id))}
             loadUsers={schedlexApi.getUsers}
             createUser={(payload) => wrapRefresh(schedlexApi.createUser(payload))}
@@ -216,7 +220,7 @@ export default function App() {
         return (
           <CasesPage
             cases={data.courtCases}
-            participants={data.participants}
+            users={data.assignableUsers}
             onCreate={(payload) => wrapRefresh(schedlexApi.createCase(payload))}
             onUpdate={(id, payload) => wrapRefresh(schedlexApi.updateCase(id, payload))}
             onDelete={(id) => wrapRefresh(schedlexApi.deleteCase(id))}
@@ -234,7 +238,6 @@ export default function App() {
         return (
           <AvailabilityPage
             blocks={data.availabilityBlocks}
-            participants={data.participants}
             onCreate={(payload) => wrapRefresh(schedlexApi.createAvailability(normalizeAvailabilityPayload(payload)))}
             onDelete={(id) => wrapRefresh(schedlexApi.deleteAvailability(id))}
           />
@@ -249,15 +252,16 @@ export default function App() {
           />
         );
       case 'scheduling':
-        return (
+        return currentUser.role === 'Assistant' || currentUser.role === 'Judge' ? (
           <SchedulingPage
             cases={data.courtCases}
             hearings={data.hearings}
             user={currentUser}
             onFindSlots={handleFindSlots}
             onSchedule={handleSchedule}
+            onConfirm={(id) => wrapRefresh(schedlexApi.confirmHearing(id))}
           />
-        );
+        ) : null;
       default:
         return null;
     }
@@ -267,18 +271,18 @@ export default function App() {
 function normalizeCourtroomAvailabilityPayload(payload: { courtroomId: number; startTime: string; endTime: string; reason: string }) {
   return {
     ...payload,
-    startTime: new Date(payload.startTime).toISOString(),
-    endTime: new Date(payload.endTime).toISOString()
+    startTime: toApiLocalDateTime(payload.startTime),
+    endTime: toApiLocalDateTime(payload.endTime)
   };
 }
 
 function normalizeAvailabilityPayload(
-  payload: Omit<AvailabilityBlock, 'id' | 'participantName' | 'participantRole'>
-): Omit<AvailabilityBlock, 'id' | 'participantName' | 'participantRole'> {
+  payload: { startTime: string; endTime: string; reason: string }
+) {
   return {
     ...payload,
-    startTime: new Date(payload.startTime).toISOString(),
-    endTime: new Date(payload.endTime).toISOString()
+    startTime: toApiLocalDateTime(payload.startTime),
+    endTime: toApiLocalDateTime(payload.endTime)
   };
 }
 

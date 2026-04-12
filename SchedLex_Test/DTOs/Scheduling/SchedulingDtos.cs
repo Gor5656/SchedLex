@@ -31,6 +31,13 @@ public class AvailableSlotDto
     public DateTime EndTime { get; set; }
 }
 
+public class FindSlotsResponseDto
+{
+    public IReadOnlyList<AvailableSlotDto> Slots { get; set; } = [];
+    public string? Message { get; set; }
+    public IReadOnlyList<AvailableSlotDto> SuggestedSlots { get; set; } = [];
+}
+
 public class ScheduleHearingRequestDto : IValidatableObject
 {
     [Required]

@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
+import { TimeSelect } from '../components/TimeSelect';
 import { MessageBanner } from '../components/MessageBanner';
 import { SectionHeader } from '../components/SectionHeader';
 import type { Courtroom, CourtroomAvailability } from '../types';
+import { combineDateAndTime, formatDateTimeRange24 } from '../utils/dateTime';
 
 interface CourtroomAvailabilityPageProps {
   blocks: CourtroomAvailability[];
@@ -11,7 +13,7 @@ interface CourtroomAvailabilityPageProps {
 }
 
 export function CourtroomAvailabilityPage({ blocks, courtrooms, onCreate, onDelete }: CourtroomAvailabilityPageProps) {
-  const [form, setForm] = useState({ courtroomId: courtrooms[0]?.id ?? 0, startTime: '', endTime: '', reason: '' });
+  const [form, setForm] = useState({ courtroomId: courtrooms[0]?.id ?? 0, startDate: '', startTime: '', endDate: '', endTime: '', reason: '' });
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -20,8 +22,13 @@ export function CourtroomAvailabilityPage({ blocks, courtrooms, onCreate, onDele
     setMessage('');
     setError('');
     try {
-      await onCreate(form);
-      setForm({ courtroomId: courtrooms[0]?.id ?? 0, startTime: '', endTime: '', reason: '' });
+      await onCreate({
+        courtroomId: form.courtroomId,
+        startTime: combineDateAndTime(form.startDate, form.startTime),
+        endTime: combineDateAndTime(form.endDate, form.endTime),
+        reason: form.reason
+      });
+      setForm({ courtroomId: courtrooms[0]?.id ?? 0, startDate: '', startTime: '', endDate: '', endTime: '', reason: '' });
       setMessage('Courtroom busy block saved.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save courtroom availability.');
@@ -43,8 +50,10 @@ export function CourtroomAvailabilityPage({ blocks, courtrooms, onCreate, onDele
               {courtrooms.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}
             </select>
           </label>
-          <label>Start Time<input type="datetime-local" value={form.startTime} onChange={(event) => setForm({ ...form, startTime: event.target.value })} required /></label>
-          <label>End Time<input type="datetime-local" value={form.endTime} onChange={(event) => setForm({ ...form, endTime: event.target.value })} required /></label>
+          <label>Start Date<input type="date" value={form.startDate} onChange={(event) => setForm({ ...form, startDate: event.target.value })} required /></label>
+          <label>Start Time<TimeSelect value={form.startTime} onChange={(value) => setForm({ ...form, startTime: value })} required /></label>
+          <label>End Date<input type="date" value={form.endDate} onChange={(event) => setForm({ ...form, endDate: event.target.value })} required /></label>
+          <label>End Time<TimeSelect value={form.endTime} onChange={(value) => setForm({ ...form, endTime: value })} required /></label>
           <label>Reason<input value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} /></label>
           <button className="primary-button" type="submit">Save Block</button>
         </form>
@@ -57,7 +66,7 @@ export function CourtroomAvailabilityPage({ blocks, courtrooms, onCreate, onDele
               {blocks.map((block) => (
                 <tr key={block.id}>
                   <td>{block.courtroomName}</td>
-                  <td className="nowrap-cell">{new Date(block.startTime).toLocaleString()} to {new Date(block.endTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
+                  <td className="nowrap-cell">{formatDateTimeRange24(block.startTime, block.endTime)}</td>
                   <td>{block.reason}</td>
                   <td className="row-actions"><button className="ghost-button danger" type="button" onClick={() => onDelete(block.id)}>Delete</button></td>
                 </tr>

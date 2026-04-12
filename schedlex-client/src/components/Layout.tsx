@@ -38,8 +38,16 @@ export function Layout({ activePage, onNavigate, user, onLogout, children }: Lay
       return user.role === 'Admin';
     }
 
-    if (item.key === 'availability' || item.key === 'courtroomAvailability') {
+    if (item.key === 'availability') {
+      return true;
+    }
+
+    if (item.key === 'courtroomAvailability') {
       return user.role === 'Admin' || user.role === 'Assistant';
+    }
+
+    if (item.key === 'scheduling') {
+      return user.role === 'Assistant' || user.role === 'Judge';
     }
 
     return true;

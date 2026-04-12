@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
+import { TimeSelect } from '../components/TimeSelect';
 import { MessageBanner } from '../components/MessageBanner';
 import { SectionHeader } from '../components/SectionHeader';
 import type { AvailabilityBlock } from '../types';
+import { combineDateAndTime, formatDateTimeRange24, isQuarterHourTime, isTimeWithinRange, splitDateTimeInput, toApiLocalDateTime } from '../utils/dateTime';
 
 interface DefenderAvailabilityPageProps {
   blocks: AvailabilityBlock[];
@@ -11,7 +13,7 @@ interface DefenderAvailabilityPageProps {
 }
 
 export function DefenderAvailabilityPage({ blocks, onCreate, onUpdate, onDelete }: DefenderAvailabilityPageProps) {
-  const [form, setForm] = useState({ startTime: '', endTime: '', reason: '' });
+  const [form, setForm] = useState({ startDate: '', startTime: '', endDate: '', endTime: '', reason: '' });
   const [editingId, setEditingId] = useState<number | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -21,11 +23,34 @@ export function DefenderAvailabilityPage({ blocks, onCreate, onUpdate, onDelete 
     setMessage('');
     setError('');
 
+    const startDateTime = combineDateAndTime(form.startDate, form.startTime);
+    const endDateTime = combineDateAndTime(form.endDate, form.endTime);
+
+    if (!isQuarterHourTime(form.startTime) || !isQuarterHourTime(form.endTime)) {
+      setError('Choose start and end times in 15-minute steps.');
+      return;
+    }
+
+    if (!isTimeWithinRange(form.startTime, '09:00', '17:00')) {
+      setError('Start time must be between 09:00 and 17:00.');
+      return;
+    }
+
+    if (!isTimeWithinRange(form.endTime, '10:00', '18:00')) {
+      setError('End time must be between 10:00 and 18:00.');
+      return;
+    }
+
+    if (!startDateTime || !endDateTime || new Date(endDateTime) <= new Date(startDateTime)) {
+      setError('End time must be after start time.');
+      return;
+    }
+
     try {
       const payload = {
-        ...form,
-        startTime: new Date(form.startTime).toISOString(),
-        endTime: new Date(form.endTime).toISOString()
+        startTime: toApiLocalDateTime(startDateTime),
+        endTime: toApiLocalDateTime(endDateTime),
+        reason: form.reason
       };
 
       if (editingId) {
@@ -36,7 +61,7 @@ export function DefenderAvailabilityPage({ blocks, onCreate, onUpdate, onDelete 
         setMessage('Availability block added.');
       }
 
-      setForm({ startTime: '', endTime: '', reason: '' });
+      setForm({ startDate: '', startTime: '', endDate: '', endTime: '', reason: '' });
       setEditingId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save availability.');
@@ -53,12 +78,20 @@ export function DefenderAvailabilityPage({ blocks, onCreate, onUpdate, onDelete 
         <form className="panel form-panel" onSubmit={submit}>
           <h3>{editingId ? 'Edit Busy Time' : 'Add Busy Time'}</h3>
           <label>
+            Start Date
+            <input type="date" value={form.startDate} onChange={(event) => setForm({ ...form, startDate: event.target.value })} required />
+          </label>
+          <label>
             Start Time
-            <input type="datetime-local" value={form.startTime} onChange={(event) => setForm({ ...form, startTime: event.target.value })} required />
+            <TimeSelect value={form.startTime} onChange={(value) => setForm({ ...form, startTime: value })} minTime="09:00" maxTime="17:00" required />
+          </label>
+          <label>
+            End Date
+            <input type="date" value={form.endDate} onChange={(event) => setForm({ ...form, endDate: event.target.value })} required />
           </label>
           <label>
             End Time
-            <input type="datetime-local" value={form.endTime} onChange={(event) => setForm({ ...form, endTime: event.target.value })} required />
+            <TimeSelect value={form.endTime} onChange={(value) => setForm({ ...form, endTime: value })} minTime="10:00" maxTime="18:00" required />
           </label>
           <label>
             Reason
@@ -68,7 +101,7 @@ export function DefenderAvailabilityPage({ blocks, onCreate, onUpdate, onDelete 
           {editingId ? (
             <button className="ghost-button" type="button" onClick={() => {
               setEditingId(null);
-              setForm({ startTime: '', endTime: '', reason: '' });
+              setForm({ startDate: '', startTime: '', endDate: '', endTime: '', reason: '' });
             }}>
               Cancel Edit
             </button>
@@ -82,14 +115,18 @@ export function DefenderAvailabilityPage({ blocks, onCreate, onUpdate, onDelete 
             <tbody>
               {blocks.map((block) => (
                 <tr key={block.id}>
-                  <td className="nowrap-cell">{formatRange(block.startTime, block.endTime)}</td>
+                  <td className="nowrap-cell">{formatDateTimeRange24(block.startTime, block.endTime)}</td>
                   <td>{block.reason}</td>
                   <td className="row-actions">
                     <button className="ghost-button" type="button" onClick={() => {
+                      const start = splitDateTimeInput(block.startTime);
+                      const end = splitDateTimeInput(block.endTime);
                       setEditingId(block.id);
                       setForm({
-                        startTime: toInputDate(block.startTime),
-                        endTime: toInputDate(block.endTime),
+                        startDate: start.date,
+                        startTime: start.time,
+                        endDate: end.date,
+                        endTime: end.time,
                         reason: block.reason
                       });
                     }}>Edit</button>
@@ -103,14 +140,4 @@ export function DefenderAvailabilityPage({ blocks, onCreate, onUpdate, onDelete 
       </section>
     </div>
   );
-}
-
-function formatRange(start: string, end: string) {
-  return `${new Date(start).toLocaleString()} to ${new Date(end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-}
-
-function toInputDate(value: string) {
-  const date = new Date(value);
-  const offset = date.getTimezoneOffset() * 60000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
 }

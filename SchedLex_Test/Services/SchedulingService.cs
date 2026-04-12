@@ -9,109 +9,45 @@ namespace SchedLex_Test.Services;
 public class SchedulingService(AppDbContext dbContext, IUserContext userContext) : ISchedulingService
 {
     private static readonly TimeSpan DayStart = TimeSpan.FromHours(9);
-    private static readonly TimeSpan DayEnd = TimeSpan.FromHours(17);
+    private static readonly TimeSpan DayEnd = TimeSpan.FromHours(18);
     private static readonly TimeSpan ScanStep = TimeSpan.FromMinutes(30);
     private const int MaxSlotsToReturn = 8;
+    private const int SuggestedSlotsToReturn = 5;
+    private const int SuggestionSearchDays = 14;
 
-    public async Task<IReadOnlyList<AvailableSlotDto>> FindAvailableSlotsAsync(FindSlotsRequestDto request)
+    public async Task<FindSlotsResponseDto> FindAvailableSlotsAsync(FindSlotsRequestDto request)
     {
         var courtCase = await LoadCaseAsync(request.CaseId);
         if (courtCase is null)
         {
-            return [];
+            return new FindSlotsResponseDto();
         }
 
         var rangeStart = request.FromDate.Date.Add(DayStart);
         var rangeEnd = request.ToDate.Date.Add(DayEnd);
         if (rangeEnd <= rangeStart)
         {
-            return [];
+            return new FindSlotsResponseDto();
         }
 
-        var participantIds = GetCaseParticipantIds(courtCase);
-
-        var participantBusy = await dbContext.AvailabilityBlocks
-            .Where(x => participantIds.Contains(x.ParticipantId) && x.StartTime < rangeEnd && x.EndTime > rangeStart)
-            .ToListAsync();
-
-        var scheduledHearings = await dbContext.Hearings
-            .Include(h => h.Case)
-            .ThenInclude(c => c!.CaseDefenders)
-            .Where(h => h.Status != HearingStatus.Cancelled && h.Status != HearingStatus.Rejected && h.StartTime < rangeEnd && h.EndTime > rangeStart)
-            .ToListAsync();
-
-        var courtroomBusy = await dbContext.CourtroomAvailabilities
-            .Where(x => x.StartTime < rangeEnd && x.EndTime > rangeStart)
-            .ToListAsync();
-
-        var courtrooms = await dbContext.Courtrooms
-            .OrderBy(x => x.Name)
-            .ToListAsync();
-
-        var slots = new List<AvailableSlotDto>();
         var duration = TimeSpan.FromMinutes(courtCase.DurationMinutes);
+        var slots = await FindSlotsInRangeAsync(courtCase, rangeStart, rangeEnd, duration, MaxSlotsToReturn);
 
-        for (var current = rangeStart; current.Add(duration) <= rangeEnd; current = current.Add(ScanStep))
+        if (slots.Count > 0)
         {
-            if (current.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
-            {
-                continue;
-            }
-
-            var slotEnd = current.Add(duration);
-            if (current.TimeOfDay < DayStart || slotEnd.TimeOfDay > DayEnd)
-            {
-                continue;
-            }
-
-            if (participantBusy.Any(block => Overlaps(current, slotEnd, block.StartTime, block.EndTime)))
-            {
-                continue;
-            }
-
-            var participantHearingConflict = scheduledHearings.Any(h =>
-                h.Case is not null &&
-                CasesShareParticipants(h.Case, participantIds) &&
-                Overlaps(current, slotEnd, h.StartTime, h.EndTime));
-
-            if (participantHearingConflict)
-            {
-                continue;
-            }
-
-            foreach (var courtroom in courtrooms)
-            {
-                var courtroomConflict = scheduledHearings.Any(h =>
-                    h.CourtroomId == courtroom.Id &&
-                    Overlaps(current, slotEnd, h.StartTime, h.EndTime));
-
-                var courtroomUnavailable = courtroomBusy.Any(x =>
-                    x.CourtroomId == courtroom.Id &&
-                    Overlaps(current, slotEnd, x.StartTime, x.EndTime));
-
-                if (courtroomConflict || courtroomUnavailable)
-                {
-                    continue;
-                }
-
-                slots.Add(new AvailableSlotDto
-                {
-                    CourtroomId = courtroom.Id,
-                    CourtroomName = courtroom.Name,
-                    StartTime = current,
-                    EndTime = slotEnd
-                });
-
-                break;
-            }
-
-            if (slots.Count >= MaxSlotsToReturn)
-            {
-                break;
-            }
+            return new FindSlotsResponseDto { Slots = slots };
         }
 
-        return slots;
+        var suggestionStart = request.ToDate.Date.AddDays(1).Add(DayStart);
+        var suggestionEnd = request.ToDate.Date.AddDays(SuggestionSearchDays).Add(DayEnd);
+        var suggestedSlots = await FindSlotsInRangeAsync(courtCase, suggestionStart, suggestionEnd, duration, SuggestedSlotsToReturn);
+
+        return new FindSlotsResponseDto
+        {
+            Slots = [],
+            Message = "No available slots in selected range",
+            SuggestedSlots = suggestedSlots
+        };
     }
 
     public async Task<SchedulingResultDto> ScheduleHearingAsync(ScheduleHearingRequestDto request)
@@ -122,6 +58,16 @@ public class SchedulingService(AppDbContext dbContext, IUserContext userContext)
             return new SchedulingResultDto { Success = false, Message = "Court case was not found." };
         }
 
+        if (userContext.Role is not nameof(UserRole.Assistant) and not nameof(UserRole.Judge))
+        {
+            return new SchedulingResultDto { Success = false, Message = "Only Assistant and Judge can schedule hearings." };
+        }
+
+        if (userContext.Role == nameof(UserRole.Judge) && userContext.ParticipantId != courtCase.JudgeId)
+        {
+            return new SchedulingResultDto { Success = false, Message = "Judge can schedule only hearings assigned to them." };
+        }
+
         var courtroomExists = await dbContext.Courtrooms.AnyAsync(x => x.Id == request.CourtroomId);
         if (!courtroomExists)
         {
@@ -130,7 +76,7 @@ public class SchedulingService(AppDbContext dbContext, IUserContext userContext)
 
         var endTime = request.StartTime.AddMinutes(courtCase.DurationMinutes);
         var isValid = await ValidateSlotAsync(request.CaseId, request.CourtroomId, request.StartTime, endTime);
-        if (!isValid && !(request.OverrideConflicts && userContext.IsAdmin))
+        if (!isValid)
         {
             return new SchedulingResultDto { Success = false, Message = "The selected slot is no longer available." };
         }
@@ -141,7 +87,7 @@ public class SchedulingService(AppDbContext dbContext, IUserContext userContext)
             CourtroomId = request.CourtroomId,
             StartTime = request.StartTime,
             EndTime = endTime,
-            Status = userContext.IsAdmin ? HearingStatus.Approved : HearingStatus.PendingReview,
+            Status = userContext.Role == nameof(UserRole.Judge) ? HearingStatus.Approved : HearingStatus.PendingReview,
             ScheduledByUserId = userContext.UserId,
             CreatedAt = DateTime.UtcNow
         };
@@ -149,8 +95,14 @@ public class SchedulingService(AppDbContext dbContext, IUserContext userContext)
         dbContext.Hearings.Add(hearing);
         await dbContext.SaveChangesAsync();
 
+        if (hearing.Status == HearingStatus.Approved)
+        {
+            await EnsureConfirmedHearingBlocksAsync(hearing.Id);
+        }
+
         var saved = await dbContext.Hearings
             .Include(h => h.Case)
+            .ThenInclude(c => c!.CaseDefenders)
             .Include(h => h.Courtroom)
             .Include(h => h.ScheduledByUser)
             .Include(h => h.ReviewedByUser)
@@ -159,9 +111,64 @@ public class SchedulingService(AppDbContext dbContext, IUserContext userContext)
         return new SchedulingResultDto
         {
             Success = true,
-            Message = "Hearing scheduled successfully.",
+            Message = hearing.Status == HearingStatus.Approved
+                ? "Hearing scheduled and confirmed."
+                : "Hearing scheduled and is pending judge confirmation.",
             Hearing = MapHearingDto(saved)
         };
+    }
+
+    public async Task<SchedulingResultDto> ConfirmHearingAsync(int hearingId)
+    {
+        var hearing = await dbContext.Hearings
+            .Include(h => h.Case)
+            .ThenInclude(c => c!.CaseDefenders)
+            .Include(h => h.Courtroom)
+            .Include(h => h.ScheduledByUser)
+            .Include(h => h.ReviewedByUser)
+            .FirstOrDefaultAsync(h => h.Id == hearingId);
+
+        if (hearing is null || hearing.Case is null)
+        {
+            return new SchedulingResultDto { Success = false, Message = "Hearing was not found." };
+        }
+
+        if (!CanCurrentUserManageConfirmation(hearing))
+        {
+            return new SchedulingResultDto { Success = false, Message = "You are not allowed to confirm this hearing." };
+        }
+
+        var wasAlreadyApproved = hearing.Status == HearingStatus.Approved;
+        hearing.Status = HearingStatus.Approved;
+        hearing.ReviewedByUserId = userContext.UserId;
+        hearing.ReviewedAt = DateTime.UtcNow;
+
+        await EnsureConfirmationBlocksAsync(hearing);
+        await dbContext.SaveChangesAsync();
+
+        return new SchedulingResultDto
+        {
+            Success = true,
+            Message = wasAlreadyApproved ? "Hearing already confirmed." : "Hearing confirmed.",
+            Hearing = MapHearingDto(hearing)
+        };
+    }
+
+    public async Task EnsureConfirmedHearingBlocksAsync(int hearingId)
+    {
+        var hearing = await dbContext.Hearings
+            .Include(h => h.Case)
+            .ThenInclude(c => c!.CaseDefenders)
+            .Include(h => h.Courtroom)
+            .FirstOrDefaultAsync(h => h.Id == hearingId);
+
+        if (hearing is null || hearing.Case is null || hearing.Status != HearingStatus.Approved)
+        {
+            return;
+        }
+
+        await EnsureConfirmationBlocksAsync(hearing);
+        await dbContext.SaveChangesAsync();
     }
 
     public async Task<bool> ValidateSlotAsync(int caseId, int courtroomId, DateTime startTime, DateTime endTime)
@@ -172,7 +179,7 @@ public class SchedulingService(AppDbContext dbContext, IUserContext userContext)
             return false;
         }
 
-        if (startTime.TimeOfDay < DayStart || endTime.TimeOfDay > DayEnd)
+        if (!IsWithinWorkingHours(startTime, endTime))
         {
             return false;
         }
@@ -228,11 +235,109 @@ public class SchedulingService(AppDbContext dbContext, IUserContext userContext)
         return !courtroomConflict;
     }
 
+    private async Task<IReadOnlyList<AvailableSlotDto>> FindSlotsInRangeAsync(
+        CourtCase courtCase,
+        DateTime rangeStart,
+        DateTime rangeEnd,
+        TimeSpan duration,
+        int maxSlots)
+    {
+        if (rangeEnd <= rangeStart)
+        {
+            return [];
+        }
+
+        var participantIds = GetCaseParticipantIds(courtCase);
+
+        var participantBusy = await dbContext.AvailabilityBlocks
+            .Where(x => participantIds.Contains(x.ParticipantId) && x.StartTime < rangeEnd && x.EndTime > rangeStart)
+            .ToListAsync();
+
+        var scheduledHearings = await dbContext.Hearings
+            .Include(h => h.Case)
+            .ThenInclude(c => c!.CaseDefenders)
+            .Where(h => h.Status != HearingStatus.Cancelled && h.Status != HearingStatus.Rejected && h.StartTime < rangeEnd && h.EndTime > rangeStart)
+            .ToListAsync();
+
+        var courtroomBusy = await dbContext.CourtroomAvailabilities
+            .Where(x => x.StartTime < rangeEnd && x.EndTime > rangeStart)
+            .ToListAsync();
+
+        var courtrooms = await dbContext.Courtrooms
+            .OrderBy(x => x.Name)
+            .ToListAsync();
+
+        var slots = new List<AvailableSlotDto>();
+
+        for (var current = rangeStart; current < rangeEnd; current = current.Add(ScanStep))
+        {
+            if (current.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+            {
+                continue;
+            }
+
+            var slotEnd = current.Add(duration);
+            if (slotEnd > rangeEnd || !IsWithinWorkingHours(current, slotEnd))
+            {
+                continue;
+            }
+
+            if (participantBusy.Any(block => Overlaps(current, slotEnd, block.StartTime, block.EndTime)))
+            {
+                continue;
+            }
+
+            var participantHearingConflict = scheduledHearings.Any(h =>
+                h.Case is not null &&
+                CasesShareParticipants(h.Case, participantIds) &&
+                Overlaps(current, slotEnd, h.StartTime, h.EndTime));
+
+            if (participantHearingConflict)
+            {
+                continue;
+            }
+
+            foreach (var courtroom in courtrooms)
+            {
+                var courtroomConflict = scheduledHearings.Any(h =>
+                    h.CourtroomId == courtroom.Id &&
+                    Overlaps(current, slotEnd, h.StartTime, h.EndTime));
+
+                var courtroomUnavailable = courtroomBusy.Any(x =>
+                    x.CourtroomId == courtroom.Id &&
+                    Overlaps(current, slotEnd, x.StartTime, x.EndTime));
+
+                if (courtroomConflict || courtroomUnavailable)
+                {
+                    continue;
+                }
+
+                slots.Add(new AvailableSlotDto
+                {
+                    CourtroomId = courtroom.Id,
+                    CourtroomName = courtroom.Name,
+                    StartTime = current,
+                    EndTime = slotEnd
+                });
+
+                break;
+            }
+
+            if (slots.Count >= maxSlots)
+            {
+                break;
+            }
+        }
+
+        return slots;
+    }
+
     public HearingDto MapHearingDto(Hearing hearing)
     {
         return new HearingDto
         {
             Id = hearing.Id,
+            CanConfirm = CanCurrentUserManageConfirmation(hearing) && hearing.Status != HearingStatus.Approved,
             CaseId = hearing.CaseId,
             CourtroomId = hearing.CourtroomId,
             StartTime = hearing.StartTime,
@@ -262,6 +367,86 @@ public class SchedulingService(AppDbContext dbContext, IUserContext userContext)
 
     private static bool Overlaps(DateTime startA, DateTime endA, DateTime startB, DateTime endB)
         => startA < endB && endA > startB;
+
+    private static bool IsWithinWorkingHours(DateTime startTime, DateTime endTime)
+        => startTime.Date == endTime.Date &&
+           startTime.TimeOfDay >= DayStart &&
+           endTime.TimeOfDay <= DayEnd &&
+           endTime > startTime;
+
+    private bool CanCurrentUserManageConfirmation(Hearing hearing)
+    {
+        if (hearing.Case is null)
+        {
+            return false;
+        }
+
+        return userContext.Role == UserRole.Judge.ToString() &&
+               userContext.ParticipantId == hearing.Case.JudgeId;
+    }
+
+    private async Task EnsureConfirmationBlocksAsync(Hearing hearing)
+    {
+        if (hearing.Case is null)
+        {
+            return;
+        }
+
+        var participantIds = GetCaseParticipantIds(hearing.Case);
+        var usersByParticipantId = await dbContext.Users
+            .Where(x => x.ParticipantId.HasValue && participantIds.Contains(x.ParticipantId.Value))
+            .OrderBy(x => x.Id)
+            .ToListAsync();
+
+        var reason = $"Confirmed hearing #{hearing.Id}";
+
+        foreach (var participantId in participantIds)
+        {
+            var user = usersByParticipantId.FirstOrDefault(x => x.ParticipantId == participantId);
+            if (user is null)
+            {
+                continue;
+            }
+
+            var exists = await dbContext.AvailabilityBlocks.AnyAsync(x =>
+                x.UserId == user.Id &&
+                x.ParticipantId == participantId &&
+                x.StartTime == hearing.StartTime &&
+                x.EndTime == hearing.EndTime &&
+                x.Reason == reason);
+
+            if (exists)
+            {
+                continue;
+            }
+
+            dbContext.AvailabilityBlocks.Add(new AvailabilityBlock
+            {
+                UserId = user.Id,
+                ParticipantId = participantId,
+                StartTime = hearing.StartTime,
+                EndTime = hearing.EndTime,
+                Reason = reason
+            });
+        }
+
+        var courtroomBlockExists = await dbContext.CourtroomAvailabilities.AnyAsync(x =>
+            x.CourtroomId == hearing.CourtroomId &&
+            x.StartTime == hearing.StartTime &&
+            x.EndTime == hearing.EndTime &&
+            x.Reason == reason);
+
+        if (!courtroomBlockExists)
+        {
+            dbContext.CourtroomAvailabilities.Add(new CourtroomAvailability
+            {
+                CourtroomId = hearing.CourtroomId,
+                StartTime = hearing.StartTime,
+                EndTime = hearing.EndTime,
+                Reason = reason
+            });
+        }
+    }
 
     private static int[] GetCaseParticipantIds(CourtCase courtCase)
     {

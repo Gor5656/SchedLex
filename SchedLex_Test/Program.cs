@@ -56,6 +56,7 @@ builder.Services.AddScoped<IDatabaseSchemaInitializer, DatabaseSchemaInitializer
 builder.Services.AddScoped<IPasswordHasher, PasswordHasher>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IUserContext, UserContext>();
+builder.Services.AddScoped<IDemoDataResetService, DemoDataResetService>();
 
 var app = builder.Build();
 

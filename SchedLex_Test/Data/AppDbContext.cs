@@ -55,6 +55,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             .OnDelete(DeleteBehavior.Restrict);
 
         modelBuilder.Entity<AvailabilityBlock>()
+            .HasOne(a => a.User)
+            .WithMany()
+            .HasForeignKey(a => a.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<AvailabilityBlock>()
             .HasOne(a => a.Participant)
             .WithMany(p => p.AvailabilityBlocks)
             .HasForeignKey(a => a.ParticipantId)

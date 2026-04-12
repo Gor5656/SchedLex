@@ -7,14 +7,14 @@ namespace SchedLex_Test.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = "Admin,Judge,Assistant")]
+[Authorize(Roles = "Judge,Assistant")]
 public class SchedulingController(ISchedulingService schedulingService) : ControllerBase
 {
     [HttpPost("find-slots")]
-    public async Task<ActionResult<IEnumerable<AvailableSlotDto>>> FindSlots(FindSlotsRequestDto request)
+    public async Task<ActionResult<FindSlotsResponseDto>> FindSlots(FindSlotsRequestDto request)
     {
-        var slots = await schedulingService.FindAvailableSlotsAsync(request);
-        return Ok(slots);
+        var result = await schedulingService.FindAvailableSlotsAsync(request);
+        return Ok(result);
     }
 
     [HttpPost("schedule-hearing")]
@@ -23,6 +23,11 @@ public class SchedulingController(ISchedulingService schedulingService) : Contro
         var result = await schedulingService.ScheduleHearingAsync(request);
         if (!result.Success)
         {
+            if (result.Message is "Only Assistant and Judge can schedule hearings." or "Judge can schedule only hearings assigned to them.")
+            {
+                return Forbid();
+            }
+
             return Conflict(result);
         }
 

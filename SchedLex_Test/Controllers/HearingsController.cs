@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SchedLex_Test.Data;
 using SchedLex_Test.DTOs.Hearings;
+using SchedLex_Test.DTOs.Scheduling;
 using SchedLex_Test.Models;
 using SchedLex_Test.Services;
 
@@ -10,7 +11,7 @@ namespace SchedLex_Test.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = "Admin,Judge,Assistant")]
+[Authorize(Roles = "Admin,Judge,Assistant,Prosecutor")]
 public class HearingsController(AppDbContext dbContext, ISchedulingService schedulingService, IUserContext userContext) : ControllerBase
 {
     [HttpGet]
@@ -46,6 +47,7 @@ public class HearingsController(AppDbContext dbContext, ISchedulingService sched
     }
 
     [HttpPost]
+    [Authorize(Roles = "Judge,Assistant")]
     public async Task<ActionResult<HearingDto>> Create(HearingCreateUpdateDto dto)
     {
         var caseRecord = await dbContext.CourtCases
@@ -68,19 +70,33 @@ public class HearingsController(AppDbContext dbContext, ISchedulingService sched
             return Conflict(new { message = "The selected hearing time conflicts with an existing schedule." });
         }
 
+        if (userContext.Role == UserRole.Judge.ToString() && userContext.ParticipantId != caseRecord.JudgeId)
+        {
+            return Forbid();
+        }
+
+        var status = userContext.Role == UserRole.Judge.ToString()
+            ? HearingStatus.Approved
+            : HearingStatus.PendingReview;
+
         var hearing = new Hearing
         {
             CaseId = dto.CaseId,
             CourtroomId = dto.CourtroomId,
             StartTime = dto.StartTime,
             EndTime = dto.EndTime,
-            Status = dto.Status,
+            Status = status,
             ScheduledByUserId = userContext.UserId,
             CreatedAt = DateTime.UtcNow
         };
 
         dbContext.Hearings.Add(hearing);
         await dbContext.SaveChangesAsync();
+
+        if (hearing.Status == HearingStatus.Approved)
+        {
+            await schedulingService.EnsureConfirmedHearingBlocksAsync(hearing.Id);
+        }
 
         hearing.Case = caseRecord;
         hearing.Courtroom = courtroom;
@@ -145,7 +161,36 @@ public class HearingsController(AppDbContext dbContext, ISchedulingService sched
         hearing.Courtroom = courtroom;
 
         await dbContext.SaveChangesAsync();
+
+        if (hearing.Status == HearingStatus.Approved)
+        {
+            await schedulingService.EnsureConfirmedHearingBlocksAsync(hearing.Id);
+        }
+
         return Ok(schedulingService.MapHearingDto(hearing));
+    }
+
+    [HttpPost("{id:int}/confirm")]
+    [Authorize(Roles = "Judge")]
+    public async Task<ActionResult<SchedulingResultDto>> Confirm(int id)
+    {
+        var result = await schedulingService.ConfirmHearingAsync(id);
+        if (!result.Success)
+        {
+            if (result.Message == "Hearing was not found.")
+            {
+                return NotFound(result);
+            }
+
+            if (result.Message == "You are not allowed to confirm this hearing.")
+            {
+                return Forbid();
+            }
+
+            return Conflict(result);
+        }
+
+        return Ok(result);
     }
 
     [HttpDelete("{id:int}")]

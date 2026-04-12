@@ -34,6 +34,7 @@ public class HearingCreateUpdateDto : IValidatableObject
 public class HearingDto : HearingCreateUpdateDto
 {
     public int Id { get; set; }
+    public bool CanConfirm { get; set; }
     public string CaseTitle { get; set; } = string.Empty;
     public string CaseNumber { get; set; } = string.Empty;
     public string CourtroomName { get; set; } = string.Empty;

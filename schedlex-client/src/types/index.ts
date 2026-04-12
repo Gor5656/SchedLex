@@ -1,7 +1,7 @@
 export type ParticipantRole = 'Judge' | 'Prosecutor' | 'Defender';
 export type CasePriority = 'Low' | 'Medium' | 'High';
 export type HearingStatus = 'Scheduled' | 'PendingReview' | 'Approved' | 'Rejected' | 'Completed' | 'Cancelled' | 'Conflict';
-export type UserRole = 'Admin' | 'Judge' | 'Assistant' | 'Defender';
+export type UserRole = 'Admin' | 'Judge' | 'Assistant' | 'Defender' | 'Prosecutor';
 
 export interface Participant {
   id: number;
@@ -32,9 +32,9 @@ export interface Courtroom {
 
 export interface AvailabilityBlock {
   id: number;
-  participantId: number;
-  participantName: string;
-  participantRole: string;
+  userId: number;
+  userName: string;
+  userRole: string;
   startTime: string;
   endTime: string;
   reason: string;
@@ -42,6 +42,7 @@ export interface AvailabilityBlock {
 
 export interface Hearing {
   id: number;
+  canConfirm: boolean;
   caseId: number;
   caseTitle: string;
   caseNumber: string;
@@ -66,6 +67,12 @@ export interface AvailableSlot {
   endTime: string;
 }
 
+export interface FindSlotsResponse {
+  slots: AvailableSlot[];
+  message?: string | null;
+  suggestedSlots: AvailableSlot[];
+}
+
 export interface SchedulingResult {
   success: boolean;
   message: string;
@@ -77,10 +84,16 @@ export interface AppUser {
   fullName: string;
   email: string;
   role: UserRole;
-  participantId?: number;
   isActive: boolean;
   mustChangePassword: boolean;
   createdAt: string;
+}
+
+export interface AssignableUser {
+  id: number;
+  fullName: string;
+  email: string;
+  role: UserRole;
 }
 
 export interface AuthResponse {
@@ -99,6 +112,7 @@ export interface CourtroomAvailability {
 
 export interface DashboardData {
   participants: Participant[];
+  assignableUsers: AssignableUser[];
   courtCases: CourtCase[];
   courtrooms: Courtroom[];
   availabilityBlocks: AvailabilityBlock[];

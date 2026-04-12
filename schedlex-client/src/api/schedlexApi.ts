@@ -1,11 +1,13 @@
 import { api } from './client';
 import type {
   AvailabilityBlock,
+  AssignableUser,
   AuthResponse,
   AvailableSlot,
   CourtCase,
   Courtroom,
   CourtroomAvailability,
+  FindSlotsResponse,
   Hearing,
   Participant,
   SchedulingResult,
@@ -18,9 +20,10 @@ export const schedlexApi = {
   updateLogin: (payload: { fullName: string; email: string }) => api.put<AppUser>('/account/update-login', payload),
   changePassword: (payload: { currentPassword: string; newPassword: string }) => api.put<AppUser>('/account/change-password', payload),
   getUsers: () => api.get<AppUser[]>('/admin/users'),
-  createUser: (payload: { fullName: string; email: string; password: string; role: string; participantId?: number; isActive: boolean; mustChangePassword: boolean }) =>
+  getAssignableUsers: () => api.get<AssignableUser[]>('/assignable-users'),
+  createUser: (payload: { fullName: string; email: string; password: string; role: string; isActive: boolean; mustChangePassword: boolean }) =>
     api.post<AppUser>('/admin/users', payload),
-  updateUser: (id: number, payload: { fullName: string; email: string; role: string; participantId?: number; isActive: boolean; mustChangePassword: boolean }) =>
+  updateUser: (id: number, payload: { fullName: string; email: string; role: string; isActive: boolean; mustChangePassword: boolean }) =>
     api.put<AppUser>(`/admin/users/${id}`, payload),
   updateUserRole: (id: number, role: string) => api.put<AppUser>(`/admin/users/${id}/role`, { role }),
   resetUserPassword: (id: number, temporaryPassword: string) =>
@@ -49,9 +52,9 @@ export const schedlexApi = {
   deleteCourtroom: (id: number) => api.delete(`/courtrooms/${id}`),
 
   getAvailability: () => api.get<AvailabilityBlock[]>('/availabilityblocks'),
-  createAvailability: (payload: Omit<AvailabilityBlock, 'id' | 'participantName' | 'participantRole'>) =>
+  createAvailability: (payload: { startTime: string; endTime: string; reason: string }) =>
     api.post<AvailabilityBlock>('/availabilityblocks', payload),
-  updateAvailability: (id: number, payload: Omit<AvailabilityBlock, 'id' | 'participantName' | 'participantRole'>) =>
+  updateAvailability: (id: number, payload: { startTime: string; endTime: string; reason: string }) =>
     api.put<AvailabilityBlock>(`/availabilityblocks/${id}`, payload),
   deleteAvailability: (id: number) => api.delete(`/availabilityblocks/${id}`),
 
@@ -70,9 +73,10 @@ export const schedlexApi = {
 
   getHearings: () => api.get<Hearing[]>('/hearings'),
   findSlots: (payload: { caseId: number; fromDate: string; toDate: string }) =>
-    api.post<AvailableSlot[]>('/scheduling/find-slots', payload),
+    api.post<FindSlotsResponse>('/scheduling/find-slots', payload),
   scheduleHearing: (payload: { caseId: number; courtroomId: number; startTime: string; overrideConflicts?: boolean }) =>
     api.post<SchedulingResult>('/scheduling/schedule-hearing', payload),
+  confirmHearing: (id: number) => api.post<SchedulingResult>(`/hearings/${id}/confirm`, {}),
   approveHearing: (id: number) => api.post<{ message: string }>(`/admin/hearings/${id}/approve`, {}),
   cancelHearing: (id: number) => api.post<{ message: string }>(`/admin/hearings/${id}/cancel`, {})
 };

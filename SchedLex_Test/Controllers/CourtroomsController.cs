@@ -9,7 +9,7 @@ namespace SchedLex_Test.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = "Admin,Judge,Assistant")]
+[Authorize(Roles = "Admin,Judge,Assistant,Prosecutor")]
 public class CourtroomsController(AppDbContext dbContext) : ControllerBase
 {
     [HttpGet]

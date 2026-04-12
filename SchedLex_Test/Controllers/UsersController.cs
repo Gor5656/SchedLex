@@ -28,10 +28,10 @@ public class UsersController(
     [HttpPost]
     public async Task<ActionResult<UserDto>> Create(UserCreateUpdateDto dto)
     {
-        var validation = await ValidateParticipantLinkAsync(dto.Role, dto.ParticipantId);
-        if (validation is not null)
+        var participantResolution = await ResolveParticipantLinkAsync(dto.Role, dto.FullName);
+        if (participantResolution.Error is not null)
         {
-            return validation;
+            return participantResolution.Error;
         }
 
         var email = dto.Email.Trim().ToLowerInvariant();
@@ -46,7 +46,7 @@ public class UsersController(
             Email = email,
             PasswordHash = passwordHasher.Hash(dto.Password),
             Role = dto.Role,
-            ParticipantId = dto.ParticipantId,
+            ParticipantId = participantResolution.ParticipantId,
             IsActive = dto.IsActive,
             MustChangePassword = dto.MustChangePassword,
             CreatedAt = DateTime.UtcNow
@@ -66,10 +66,10 @@ public class UsersController(
             return NotFound();
         }
 
-        var validation = await ValidateParticipantLinkAsync(dto.Role, dto.ParticipantId);
-        if (validation is not null)
+        var participantResolution = await ResolveParticipantLinkAsync(dto.Role, dto.FullName);
+        if (participantResolution.Error is not null)
         {
-            return validation;
+            return participantResolution.Error;
         }
 
         var email = dto.Email.Trim().ToLowerInvariant();
@@ -81,7 +81,7 @@ public class UsersController(
         user.FullName = dto.FullName.Trim();
         user.Email = email;
         user.Role = dto.Role;
-        user.ParticipantId = dto.ParticipantId;
+        user.ParticipantId = participantResolution.ParticipantId;
         user.IsActive = dto.IsActive;
         user.MustChangePassword = dto.MustChangePassword;
 
@@ -138,31 +138,38 @@ public class UsersController(
         return Ok(authService.MapUser(user));
     }
 
-    private async Task<ActionResult?> ValidateParticipantLinkAsync(UserRole role, int? participantId)
+    private async Task<(ActionResult? Error, int? ParticipantId)> ResolveParticipantLinkAsync(UserRole role, string fullName)
     {
-        if (participantId is null)
+        var trimmedName = fullName.Trim();
+
+        if (role is not UserRole.Defender and not UserRole.Judge and not UserRole.Prosecutor)
         {
-            return role == UserRole.Defender
-                ? BadRequest(new { message = "Defender user accounts must be linked to a defender participant." })
-                : null;
+            return (null, null);
         }
 
-        var participant = await dbContext.Participants.FindAsync(participantId.Value);
+        var expectedParticipantRole = role == UserRole.Defender
+            ? ParticipantRole.Defender
+            : role == UserRole.Prosecutor
+                ? ParticipantRole.Prosecutor
+                : ParticipantRole.Judge;
+
+        var participant = await dbContext.Participants
+            .Where(x => x.Role == expectedParticipantRole && x.FullName == trimmedName)
+            .OrderBy(x => x.Id)
+            .FirstOrDefaultAsync();
+
         if (participant is null)
         {
-            return BadRequest(new { message = "Linked participant was not found." });
+            participant = new Participant
+            {
+                FullName = trimmedName,
+                Role = expectedParticipantRole
+            };
+
+            dbContext.Participants.Add(participant);
+            await dbContext.SaveChangesAsync();
         }
 
-        if (role == UserRole.Defender && participant.Role != ParticipantRole.Defender)
-        {
-            return BadRequest(new { message = "Defender user accounts must be linked to a Defender participant." });
-        }
-
-        if (role == UserRole.Judge && participant.Role != ParticipantRole.Judge)
-        {
-            return BadRequest(new { message = "Judge user accounts must be linked to a Judge participant." });
-        }
-
-        return null;
+        return (null, participant.Id);
     }
 }

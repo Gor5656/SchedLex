@@ -10,7 +10,7 @@ namespace SchedLex_Test.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 [Route("api/cases")]
-[Authorize(Roles = "Admin,Judge,Assistant")]
+[Authorize(Roles = "Admin,Judge,Assistant,Prosecutor")]
 public class CourtCasesController(AppDbContext dbContext) : ControllerBase
 {
     [HttpGet]
@@ -21,24 +21,31 @@ public class CourtCasesController(AppDbContext dbContext) : ControllerBase
             .ThenBy(x => x.CaseNumber)
             .ToListAsync();
 
-        return Ok(cases.Select(MapCourtCase));
+        var usersByParticipantId = await LoadUsersByParticipantIdAsync(cases);
+        return Ok(cases.Select(x => MapCourtCase(x, usersByParticipantId)));
     }
 
     [HttpGet("{id:int}")]
     public async Task<ActionResult<CourtCaseDto>> GetById(int id)
     {
         var courtCase = await LoadCases().FirstOrDefaultAsync(x => x.Id == id);
-        return courtCase is null ? NotFound() : Ok(MapCourtCase(courtCase));
+        if (courtCase is null)
+        {
+            return NotFound();
+        }
+
+        var usersByParticipantId = await LoadUsersByParticipantIdAsync([courtCase]);
+        return Ok(MapCourtCase(courtCase, usersByParticipantId));
     }
 
     [HttpPost]
     [Authorize(Roles = "Admin,Assistant")]
     public async Task<ActionResult<CourtCaseDto>> Create(CourtCaseCreateUpdateDto dto)
     {
-        var validation = await ValidateParticipantsAsync(dto.JudgeId, dto.ProsecutorId, dto.DefenderIds);
-        if (validation is not null)
+        var assignment = await ResolveAssignmentsAsync(dto.JudgeId, dto.ProsecutorId, dto.DefenderIds);
+        if (assignment.Error is not null)
         {
-            return validation;
+            return assignment.Error;
         }
 
         var caseExists = await dbContext.CourtCases.AnyAsync(x => x.CaseNumber == dto.CaseNumber.Trim());
@@ -54,17 +61,18 @@ public class CourtCasesController(AppDbContext dbContext) : ControllerBase
             Title = dto.Title.Trim(),
             DurationMinutes = dto.DurationMinutes,
             Priority = dto.Priority,
-            JudgeId = dto.JudgeId,
-            ProsecutorId = dto.ProsecutorId,
-            DefenderId = distinctDefenders[0],
-            CaseDefenders = distinctDefenders.Select(defenderId => new CaseDefender { DefenderId = defenderId }).ToList()
+            JudgeId = assignment.JudgeParticipantId,
+            ProsecutorId = assignment.ProsecutorParticipantId,
+            DefenderId = assignment.DefenderParticipantIds[0],
+            CaseDefenders = assignment.DefenderParticipantIds.Select(defenderId => new CaseDefender { DefenderId = defenderId }).ToList()
         };
 
         dbContext.CourtCases.Add(courtCase);
         await dbContext.SaveChangesAsync();
 
         var saved = await LoadCases().FirstAsync(x => x.Id == courtCase.Id);
-        return CreatedAtAction(nameof(GetById), new { id = saved.Id }, MapCourtCase(saved));
+        var usersByParticipantId = await LoadUsersByParticipantIdAsync([saved]);
+        return CreatedAtAction(nameof(GetById), new { id = saved.Id }, MapCourtCase(saved, usersByParticipantId));
     }
 
     [HttpPut("{id:int}")]
@@ -80,10 +88,10 @@ public class CourtCasesController(AppDbContext dbContext) : ControllerBase
             return NotFound();
         }
 
-        var validation = await ValidateParticipantsAsync(dto.JudgeId, dto.ProsecutorId, dto.DefenderIds);
-        if (validation is not null)
+        var assignment = await ResolveAssignmentsAsync(dto.JudgeId, dto.ProsecutorId, dto.DefenderIds);
+        if (assignment.Error is not null)
         {
-            return validation;
+            return assignment.Error;
         }
 
         var duplicateCaseNumber = await dbContext.CourtCases.AnyAsync(x => x.CaseNumber == dto.CaseNumber.Trim() && x.Id != id);
@@ -96,10 +104,11 @@ public class CourtCasesController(AppDbContext dbContext) : ControllerBase
         courtCase.Title = dto.Title.Trim();
         courtCase.DurationMinutes = dto.DurationMinutes;
         courtCase.Priority = dto.Priority;
-        await UpdateParticipantsInternalAsync(courtCase, dto.JudgeId, dto.ProsecutorId, dto.DefenderIds);
+        await UpdateParticipantsInternalAsync(courtCase, assignment.JudgeParticipantId, assignment.ProsecutorParticipantId, assignment.DefenderParticipantIds);
 
         var saved = await LoadCases().FirstAsync(x => x.Id == id);
-        return Ok(MapCourtCase(saved));
+        var usersByParticipantId = await LoadUsersByParticipantIdAsync([saved]);
+        return Ok(MapCourtCase(saved, usersByParticipantId));
     }
 
     [HttpPut("{id:int}/participants")]
@@ -115,15 +124,16 @@ public class CourtCasesController(AppDbContext dbContext) : ControllerBase
             return NotFound();
         }
 
-        var validation = await ValidateParticipantsAsync(dto.JudgeId, dto.ProsecutorId, dto.DefenderIds);
-        if (validation is not null)
+        var assignment = await ResolveAssignmentsAsync(dto.JudgeId, dto.ProsecutorId, dto.DefenderIds);
+        if (assignment.Error is not null)
         {
-            return validation;
+            return assignment.Error;
         }
 
-        await UpdateParticipantsInternalAsync(courtCase, dto.JudgeId, dto.ProsecutorId, dto.DefenderIds);
+        await UpdateParticipantsInternalAsync(courtCase, assignment.JudgeParticipantId, assignment.ProsecutorParticipantId, assignment.DefenderParticipantIds);
         var saved = await LoadCases().FirstAsync(x => x.Id == id);
-        return Ok(MapCourtCase(saved));
+        var usersByParticipantId = await LoadUsersByParticipantIdAsync([saved]);
+        return Ok(MapCourtCase(saved, usersByParticipantId));
     }
 
     [HttpPost("{id:int}/defenders")]
@@ -139,18 +149,18 @@ public class CourtCasesController(AppDbContext dbContext) : ControllerBase
             return NotFound();
         }
 
-        var defender = await dbContext.Participants.FindAsync(dto.DefenderId);
-        if (defender?.Role != ParticipantRole.Defender)
+        var defender = await dbContext.Users.FirstOrDefaultAsync(x => x.Id == dto.DefenderId && x.Role == UserRole.Defender && x.ParticipantId != null);
+        if (defender?.ParticipantId is null)
         {
-            return BadRequest(new { message = "DefenderId must reference a participant with the Defender role." });
+            return BadRequest(new { message = "DefenderId must reference an active Defender account." });
         }
 
-        if (!courtCase.CaseDefenders.Any(x => x.DefenderId == dto.DefenderId))
+        if (!courtCase.CaseDefenders.Any(x => x.DefenderId == defender.ParticipantId.Value))
         {
-            courtCase.CaseDefenders.Add(new CaseDefender { CaseId = id, DefenderId = dto.DefenderId });
+            courtCase.CaseDefenders.Add(new CaseDefender { CaseId = id, DefenderId = defender.ParticipantId.Value });
             var participantIds = courtCase.CaseDefenders
                 .Select(x => x.DefenderId)
-                .Append(dto.DefenderId)
+                .Append(defender.ParticipantId.Value)
                 .Append(courtCase.JudgeId)
                 .Append(courtCase.ProsecutorId);
             await MarkConflictingHearingsAsync(id, participantIds);
@@ -158,7 +168,8 @@ public class CourtCasesController(AppDbContext dbContext) : ControllerBase
         }
 
         var saved = await LoadCases().FirstAsync(x => x.Id == id);
-        return Ok(MapCourtCase(saved));
+        var usersByParticipantId = await LoadUsersByParticipantIdAsync([saved]);
+        return Ok(MapCourtCase(saved, usersByParticipantId));
     }
 
     [HttpDelete("{id:int}/defenders/{defenderId:int}")]
@@ -179,7 +190,13 @@ public class CourtCasesController(AppDbContext dbContext) : ControllerBase
             return BadRequest(new { message = "A case must keep at least one defender." });
         }
 
-        var link = courtCase.CaseDefenders.FirstOrDefault(x => x.DefenderId == defenderId);
+        var defender = await dbContext.Users.FirstOrDefaultAsync(x => x.Id == defenderId && x.Role == UserRole.Defender && x.ParticipantId != null);
+        if (defender?.ParticipantId is null)
+        {
+            return NotFound();
+        }
+
+        var link = courtCase.CaseDefenders.FirstOrDefault(x => x.DefenderId == defender.ParticipantId.Value);
         if (link is null)
         {
             return NotFound();
@@ -189,7 +206,8 @@ public class CourtCasesController(AppDbContext dbContext) : ControllerBase
         await dbContext.SaveChangesAsync();
 
         var saved = await LoadCases().FirstAsync(x => x.Id == id);
-        return Ok(MapCourtCase(saved));
+        var usersByParticipantId = await LoadUsersByParticipantIdAsync([saved]);
+        return Ok(MapCourtCase(saved, usersByParticipantId));
     }
 
     [HttpDelete("{id:int}")]
@@ -235,34 +253,36 @@ public class CourtCasesController(AppDbContext dbContext) : ControllerBase
         await dbContext.SaveChangesAsync();
     }
 
-    private async Task<ActionResult?> ValidateParticipantsAsync(int judgeId, int prosecutorId, IEnumerable<int> defenderIds)
+    private async Task<(ActionResult? Error, int JudgeParticipantId, int ProsecutorParticipantId, List<int> DefenderParticipantIds)> ResolveAssignmentsAsync(int judgeUserId, int prosecutorUserId, IEnumerable<int> defenderUserIds)
     {
-        var distinctDefenders = defenderIds.Distinct().ToList();
-        var ids = distinctDefenders.Append(judgeId).Append(prosecutorId).Distinct().ToList();
-        var participants = await dbContext.Participants.Where(x => ids.Contains(x.Id)).ToListAsync();
+        var distinctDefenders = defenderUserIds.Distinct().ToList();
+        var ids = distinctDefenders.Append(judgeUserId).Append(prosecutorUserId).Distinct().ToList();
+        var users = await dbContext.Users.Where(x => ids.Contains(x.Id) && x.IsActive).ToListAsync();
 
-        if (participants.FirstOrDefault(x => x.Id == judgeId)?.Role != ParticipantRole.Judge)
+        var judge = users.FirstOrDefault(x => x.Id == judgeUserId);
+        if (judge?.Role != UserRole.Judge || judge.ParticipantId is null)
         {
-            return BadRequest(new { message = "JudgeId must reference a participant with the Judge role." });
+            return (BadRequest(new { message = "JudgeId must reference an active Judge account." }), 0, 0, []);
         }
 
-        if (participants.FirstOrDefault(x => x.Id == prosecutorId)?.Role != ParticipantRole.Prosecutor)
+        var prosecutor = users.FirstOrDefault(x => x.Id == prosecutorUserId);
+        if (prosecutor?.Role != UserRole.Prosecutor || prosecutor.ParticipantId is null)
         {
-            return BadRequest(new { message = "ProsecutorId must reference a participant with the Prosecutor role." });
+            return (BadRequest(new { message = "ProsecutorId must reference an active Prosecutor account." }), 0, 0, []);
         }
 
         if (distinctDefenders.Count == 0)
         {
-            return BadRequest(new { message = "At least one defender is required." });
+            return (BadRequest(new { message = "At least one defender is required." }), 0, 0, []);
         }
 
-        var validDefenderCount = participants.Count(x => distinctDefenders.Contains(x.Id) && x.Role == ParticipantRole.Defender);
-        if (validDefenderCount != distinctDefenders.Count)
+        var defenders = users.Where(x => distinctDefenders.Contains(x.Id)).ToList();
+        if (defenders.Count != distinctDefenders.Count || defenders.Any(x => x.Role != UserRole.Defender || x.ParticipantId is null))
         {
-            return BadRequest(new { message = "Every defender id must reference a participant with the Defender role." });
+            return (BadRequest(new { message = "Every defender id must reference an active Defender account." }), 0, 0, []);
         }
 
-        return null;
+        return (null, judge.ParticipantId.Value, prosecutor.ParticipantId.Value, defenders.Select(x => x.ParticipantId!.Value).Distinct().ToList());
     }
 
     private async Task MarkConflictingHearingsAsync(int caseId, IEnumerable<int> participantIds)
@@ -304,11 +324,32 @@ public class CourtCasesController(AppDbContext dbContext) : ControllerBase
         }
     }
 
-    private static CourtCaseDto MapCourtCase(CourtCase courtCase)
+    private async Task<Dictionary<int, AppUser>> LoadUsersByParticipantIdAsync(IEnumerable<CourtCase> courtCases)
     {
-        var defenders = courtCase.CaseDefenders
-            .Where(x => x.Defender is not null)
-            .OrderBy(x => x.Defender!.FullName)
+        var participantIds = courtCases
+            .SelectMany(courtCase => courtCase.CaseDefenders.Select(x => x.DefenderId).Append(courtCase.JudgeId).Append(courtCase.ProsecutorId))
+            .Distinct()
+            .ToList();
+
+        var users = await dbContext.Users
+            .Where(x => x.ParticipantId.HasValue && participantIds.Contains(x.ParticipantId.Value))
+            .OrderBy(x => x.Id)
+            .ToListAsync();
+
+        return users
+            .GroupBy(x => x.ParticipantId!.Value)
+            .ToDictionary(x => x.Key, x => x.First());
+    }
+
+    private static CourtCaseDto MapCourtCase(CourtCase courtCase, IReadOnlyDictionary<int, AppUser> usersByParticipantId)
+    {
+        usersByParticipantId.TryGetValue(courtCase.JudgeId, out var judge);
+        usersByParticipantId.TryGetValue(courtCase.ProsecutorId, out var prosecutor);
+
+        var defenderUsers = courtCase.CaseDefenders
+            .Select(x => usersByParticipantId.TryGetValue(x.DefenderId, out var defender) ? defender : null)
+            .Where(x => x is not null)
+            .OrderBy(x => x!.FullName)
             .ToList();
 
         return new CourtCaseDto
@@ -318,12 +359,12 @@ public class CourtCasesController(AppDbContext dbContext) : ControllerBase
             Title = courtCase.Title,
             DurationMinutes = courtCase.DurationMinutes,
             Priority = courtCase.Priority,
-            JudgeId = courtCase.JudgeId,
-            ProsecutorId = courtCase.ProsecutorId,
-            DefenderIds = defenders.Select(x => x.DefenderId).ToList(),
-            JudgeName = courtCase.Judge?.FullName ?? string.Empty,
-            ProsecutorName = courtCase.Prosecutor?.FullName ?? string.Empty,
-            DefenderNames = defenders.Select(x => x.Defender!.FullName).ToList()
+            JudgeId = judge?.Id ?? 0,
+            ProsecutorId = prosecutor?.Id ?? 0,
+            DefenderIds = defenderUsers.Select(x => x!.Id).ToList(),
+            JudgeName = judge?.FullName ?? string.Empty,
+            ProsecutorName = prosecutor?.FullName ?? string.Empty,
+            DefenderNames = defenderUsers.Select(x => x!.FullName).ToList()
         };
     }
 }

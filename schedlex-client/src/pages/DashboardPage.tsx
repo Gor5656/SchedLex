@@ -2,6 +2,7 @@ import type { DashboardData } from '../types';
 import { SectionHeader } from '../components/SectionHeader';
 import { StatCard } from '../components/StatCard';
 import { StatusBadge } from '../components/StatusBadge';
+import { formatDateTimeRange24 } from '../utils/dateTime';
 
 interface DashboardPageProps {
   data: DashboardData;
@@ -48,7 +49,7 @@ export function DashboardPage({ data }: DashboardPageProps) {
                     <strong>{hearing.caseNumber}</strong>
                     <div>{hearing.caseTitle}</div>
                   </td>
-                  <td className="nowrap-cell">{formatDateTimeRange(hearing.startTime, hearing.endTime)}</td>
+                  <td className="nowrap-cell">{formatDateTimeRange24(hearing.startTime, hearing.endTime)}</td>
                   <td>{hearing.courtroomName}</td>
                   <td className="nowrap-cell">
                     <StatusBadge status={hearing.status} />
@@ -76,14 +77,4 @@ export function DashboardPage({ data }: DashboardPageProps) {
       </section>
     </div>
   );
-}
-
-function formatDateTimeRange(start: string, end: string) {
-  const startDate = new Date(start);
-  const endDate = new Date(end);
-
-  return `${startDate.toLocaleDateString()} ${startDate.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit'
-  })} to ${endDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 }

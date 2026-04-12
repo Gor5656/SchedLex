@@ -12,46 +12,21 @@ public class DatabaseSeeder(AppDbContext dbContext, Services.IPasswordHasher pas
 {
     public async Task SeedAsync()
     {
-        if (!await dbContext.Users.AnyAsync())
-        {
-            dbContext.Users.AddRange(
-                new AppUser
-                {
-                    FullName = "Admin User",
-                    Email = "admin@schedlex.local",
-                    PasswordHash = passwordHasher.Hash("Admin123!"),
-                    Role = UserRole.Admin,
-                    IsActive = true,
-                    MustChangePassword = false,
-                    CreatedAt = DateTime.UtcNow
-                },
-                new AppUser
-                {
-                    FullName = "Judge Demo",
-                    Email = "judge@schedlex.local",
-                    PasswordHash = passwordHasher.Hash("Judge123!"),
-                    Role = UserRole.Judge,
-                    IsActive = true,
-                    MustChangePassword = false,
-                    CreatedAt = DateTime.UtcNow
-                },
-                new AppUser
-                {
-                    FullName = "Assistant Demo",
-                    Email = "assistant@schedlex.local",
-                    PasswordHash = passwordHasher.Hash("Assistant123!"),
-                    Role = UserRole.Assistant,
-                    IsActive = true,
-                    MustChangePassword = false,
-                    CreatedAt = DateTime.UtcNow
-                });
+        var hasUsers = await dbContext.Users.AnyAsync();
+        var hasParticipants = await dbContext.Participants.AnyAsync();
+        var hasCourtrooms = await dbContext.Courtrooms.AnyAsync();
+        var hasCases = await dbContext.CourtCases.AnyAsync();
 
-            await dbContext.SaveChangesAsync();
+        if (hasParticipants)
+        {
+            await EnsureCoreUsersAsync();
+            await EnsureDefenderUsersAsync();
+            return;
         }
 
-        if (await dbContext.Participants.AnyAsync())
+        if (hasUsers || hasCourtrooms || hasCases)
         {
-            await EnsureDefenderUsersAsync();
+            await EnsureMainAdminAsync();
             return;
         }
 
@@ -67,6 +42,7 @@ public class DatabaseSeeder(AppDbContext dbContext, Services.IPasswordHasher pas
 
         dbContext.Participants.AddRange(participants);
         await dbContext.SaveChangesAsync();
+        await EnsureCoreUsersAsync();
         await EnsureDefenderUsersAsync();
 
         var courtrooms = new List<Courtroom>
@@ -174,6 +150,83 @@ public class DatabaseSeeder(AppDbContext dbContext, Services.IPasswordHasher pas
         await dbContext.SaveChangesAsync();
     }
 
+    private async Task EnsureMainAdminAsync()
+    {
+        var admin = await dbContext.Users.FirstOrDefaultAsync(x => x.Email == "admin@schedlex.local");
+        if (admin is null)
+        {
+            dbContext.Users.Add(new AppUser
+            {
+                FullName = "Admin User",
+                Email = "admin@schedlex.local",
+                PasswordHash = passwordHasher.Hash("Admin123!"),
+                Role = UserRole.Admin,
+                IsActive = true,
+                MustChangePassword = false,
+                CreatedAt = DateTime.UtcNow
+            });
+        }
+        else
+        {
+            admin.FullName = "Admin User";
+            admin.Role = UserRole.Admin;
+            admin.IsActive = true;
+            admin.MustChangePassword = false;
+        }
+
+        await dbContext.SaveChangesAsync();
+    }
+
+    private async Task EnsureCoreUsersAsync()
+    {
+        var judgeParticipantId = await dbContext.Participants
+            .Where(x => x.Role == ParticipantRole.Judge && x.FullName.Contains("Elena"))
+            .Select(x => (int?)x.Id)
+            .FirstOrDefaultAsync();
+        var prosecutorParticipantId = await dbContext.Participants
+            .Where(x => x.Role == ParticipantRole.Prosecutor && x.FullName.Contains("Nina"))
+            .Select(x => (int?)x.Id)
+            .FirstOrDefaultAsync();
+
+        var seededAccounts = new[]
+        {
+            new { FullName = "Admin User", Email = "admin@schedlex.local", Password = "Admin123!", Role = UserRole.Admin, ParticipantId = (int?)null },
+            new { FullName = "Judge Demo", Email = "judge@schedlex.local", Password = "Judge123!", Role = UserRole.Judge, ParticipantId = judgeParticipantId },
+            new { FullName = "Assistant Demo", Email = "assistant@schedlex.local", Password = "Assistant123!", Role = UserRole.Assistant, ParticipantId = (int?)null },
+            new { FullName = "Prosecutor Nina Brooks", Email = "prosecutor.nina@schedlex.local", Password = "Prosecutor123!", Role = UserRole.Prosecutor, ParticipantId = prosecutorParticipantId }
+        };
+
+        foreach (var account in seededAccounts)
+        {
+            var user = await dbContext.Users.FirstOrDefaultAsync(x => x.Email == account.Email);
+            if (user is null)
+            {
+                dbContext.Users.Add(new AppUser
+                {
+                    FullName = account.FullName,
+                    Email = account.Email,
+                    PasswordHash = passwordHasher.Hash(account.Password),
+                    Role = account.Role,
+                    ParticipantId = account.ParticipantId,
+                    IsActive = true,
+                    MustChangePassword = false,
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+            else
+            {
+                user.FullName = account.FullName;
+                user.Role = account.Role;
+                user.ParticipantId = account.ParticipantId;
+                user.PasswordHash = passwordHasher.Hash(account.Password);
+                user.IsActive = true;
+                user.MustChangePassword = false;
+            }
+        }
+
+        await dbContext.SaveChangesAsync();
+    }
+
     private async Task EnsureDefenderUsersAsync()
     {
         var defenders = await dbContext.Participants
@@ -206,9 +259,11 @@ public class DatabaseSeeder(AppDbContext dbContext, Services.IPasswordHasher pas
             }
             else
             {
+                user.FullName = account.Defender!.FullName;
                 user.Role = UserRole.Defender;
                 user.ParticipantId = account.Defender!.Id;
                 user.PasswordHash = passwordHasher.Hash(account.Password);
+                user.IsActive = true;
                 user.MustChangePassword = false;
             }
         }
